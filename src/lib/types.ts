@@ -59,6 +59,8 @@ export interface Product {
   options?: ProductOption;
   subcategory?: string;
   model_3d_url?: string;
+  supports_iced?: boolean;
+  default_iced?: boolean;
 }
 
 export interface SharedCartItem {

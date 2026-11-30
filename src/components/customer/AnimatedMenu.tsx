@@ -26,6 +26,7 @@ import {
   DEMO_PRODUCTS,
   getSignatureProducts,
 } from "@/lib/demo-data";
+import { triggerHaptic } from "@/lib/haptics";
 import { getDataDrivenPairing } from "@/lib/pairing-engine";
 import {
   addToSharedCart,
@@ -50,16 +51,31 @@ interface AnimatedMenuProps {
   tableSlug: string;
 }
 
-const TAB_RECOMMENDED = "tab-recommended";
-const TAB_WISHES = "tab-wishes";
+type PrimaryGroupId =
+  | "recommended"
+  | "icecek"
+  | "yiyecek"
+  | "tatli"
+  | "paketli"
+  | "wishes";
+
+const PRIMARY_GROUPS: { id: PrimaryGroupId; label: string }[] = [
+  { id: "recommended", label: "Önerilenler" },
+  { id: "icecek", label: "İçecekler" },
+  { id: "yiyecek", label: "Yiyecekler" },
+  { id: "tatli", label: "Tatlılar" },
+  { id: "paketli", label: "Paketli" },
+  { id: "wishes", label: "İstek" },
+];
 
 export default function AnimatedMenu({
   venue,
   tableNumber,
   tableSlug,
 }: AnimatedMenuProps) {
-  const [activeTab, setActiveTab] = useState<string>(TAB_RECOMMENDED);
-  // Compact layout mode: "list" (5-6 items/screen) or "grid" (2-column compact grid)
+  const [activeGroup, setActiveGroup] =
+    useState<PrimaryGroupId>("recommended");
+  const [activeSubCat, setActiveSubCat] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [detailViewMode, setDetailViewMode] = useState<"3d" | "photo">("3d");
@@ -96,11 +112,21 @@ export default function AnimatedMenu({
 
   const signatureProducts = useMemo(() => getSignatureProducts(), []);
 
+  // Categories belonging to the currently selected primary group
+  const groupCategories = useMemo(() => {
+    if (activeGroup === "recommended" || activeGroup === "wishes") return [];
+    return DEMO_CATEGORIES.filter((c) => c.group === activeGroup);
+  }, [activeGroup]);
+
   const filteredProducts = useMemo(() => {
-    if (activeTab === TAB_RECOMMENDED) return signatureProducts;
-    if (activeTab === TAB_WISHES) return [];
-    return DEMO_PRODUCTS.filter((p) => p.category_id === activeTab);
-  }, [activeTab, signatureProducts]);
+    if (activeGroup === "recommended") return signatureProducts;
+    if (activeGroup === "wishes") return [];
+    if (activeSubCat !== "all") {
+      return DEMO_PRODUCTS.filter((p) => p.category_id === activeSubCat);
+    }
+    const catIds = new Set(groupCategories.map((c) => c.id));
+    return DEMO_PRODUCTS.filter((p) => catIds.has(p.category_id));
+  }, [activeGroup, activeSubCat, groupCategories, signatureProducts]);
 
   const cartProductIds = useMemo(
     () => sharedCart.map((i) => i.product.id),
@@ -123,7 +149,15 @@ export default function AnimatedMenu({
     [sharedCart]
   );
 
+  const handleSelectGroup = (groupId: PrimaryGroupId) => {
+    triggerHaptic("light");
+    setActiveGroup(groupId);
+    setActiveSubCat("all");
+    setQuickOptionProductId(null);
+  };
+
   const handleAddToCart = (product: Product, option?: string) => {
+    triggerHaptic("success");
     addToSharedCart(venue.id, tableNumber, product, option, "Sen");
     syncAll();
     setQuickOptionProductId(null);
@@ -138,6 +172,7 @@ export default function AnimatedMenu({
 
   const handleQuickAddClick = (e: React.MouseEvent, product: Product) => {
     e.stopPropagation();
+    triggerHaptic("light");
     if (product.options && product.options.choices.length > 0) {
       setQuickOptionProductId((prev) =>
         prev === product.id ? null : product.id
@@ -148,45 +183,67 @@ export default function AnimatedMenu({
   };
 
   const openProductDetail = (product: Product) => {
+    triggerHaptic("light");
     setSelectedProduct(product);
     setDetailViewMode("3d");
     setDetailOption(product.options?.choices[0]);
   };
 
-  const getMotionClass = (style: Product["motion_style"]) => {
-    if (style === "zoom") return "animate-motion-zoom";
-    if (style === "pan") return "animate-motion-pan";
-    return "animate-motion-float";
-  };
+  const detailOptionIsIced = useMemo(() => {
+    if (!selectedProduct) return false;
+    if (detailOption) {
+      const lower = detailOption.toLowerCase();
+      if (lower.includes("buzlu") || lower.includes("iced")) return true;
+      if (lower.includes("sıcak")) return false;
+    }
+    return Boolean(selectedProduct.default_iced);
+  }, [selectedProduct, detailOption]);
 
-  const tabs = [
-    { id: TAB_RECOMMENDED, name: "Önerilenler" },
-    ...DEMO_CATEGORIES.map((c) => ({ id: c.id, name: c.name })),
-    { id: TAB_WISHES, name: "İstek & Öneri" },
-  ];
+  const activeSectionTitle = useMemo(() => {
+    if (activeGroup === "recommended") return "Önerilenler";
+    if (activeSubCat !== "all") {
+      return (
+        DEMO_CATEGORIES.find((c) => c.id === activeSubCat)?.name ?? "Menü"
+      );
+    }
+    return PRIMARY_GROUPS.find((g) => g.id === activeGroup)?.label ?? "Menü";
+  }, [activeGroup, activeSubCat]);
 
-  const activeCategoryMeta = DEMO_CATEGORIES.find((c) => c.id === activeTab);
+  const activeSectionSubtitle = useMemo(() => {
+    if (activeGroup === "recommended")
+      return "Şefin ve baristanın imza lezzetleri";
+    if (activeSubCat !== "all") {
+      return (
+        DEMO_CATEGORIES.find((c) => c.id === activeSubCat)?.subtitle ?? ""
+      );
+    }
+    return `${filteredProducts.length} lezzet seçeneği`;
+  }, [activeGroup, activeSubCat, filteredProducts.length]);
 
   return (
     <div className="relative mx-auto min-h-screen w-full max-w-md bg-[var(--bg-base)] pb-28 transition-colors duration-300">
       {/* Sticky Top Header */}
       <div className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-glass)] backdrop-blur-xl">
-        <div className="grid grid-cols-3 items-center px-4 py-3">
-          <div className="flex items-center gap-2">
+        <div className="grid grid-cols-3 items-center px-4 py-2.5">
+          <div className="flex items-center gap-1.5">
             <Link
               href={`/${venue.slug}/${tableSlug}`}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm active:scale-95"
+              onClick={() => triggerHaptic("light")}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-sm"
               aria-label="Ana ekrana dön"
             >
               <ArrowLeft className="h-4 w-4" />
             </Link>
             <button
               type="button"
-              onClick={() => setWheelOpen(true)}
+              onClick={() => {
+                triggerHaptic("light");
+                setWheelOpen(true);
+              }}
               aria-label="Lezzet Çarkı"
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--brand-accent)] shadow-sm active:scale-95"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--brand-accent)] shadow-sm"
             >
-              <Sparkles className="h-4 w-4" />
+              <Sparkles className="h-3.5 w-3.5" />
             </button>
           </div>
 
@@ -194,22 +251,26 @@ export default function AnimatedMenu({
             <p className="font-serif-display text-base font-semibold tracking-tight text-[var(--text-primary)]">
               {venue.name}
             </p>
-            <p className="text-[10px] uppercase tracking-[0.16em] text-[var(--brand-accent)]">
-              3D Menü
+            <p className="text-[9px] uppercase tracking-[0.18em] text-[var(--brand-accent)]">
+              360° 3D Menü
             </p>
           </div>
 
+          {/* Compact Prominent Masa 12 Badge */}
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => setTableMenuOpen(true)}
-              className="relative flex items-center gap-1.5 rounded-full bg-[var(--brand-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--text-inverse)] shadow-md ring-2 ring-[var(--brand-accent)]/35 active:scale-95"
+              onClick={() => {
+                triggerHaptic("light");
+                setTableMenuOpen(true);
+              }}
+              className="relative flex items-center gap-1 rounded-full bg-[var(--brand-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-inverse)] shadow-sm ring-1 ring-[var(--brand-accent)]/40"
             >
-              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
               <span>Masa {tableNumber}</span>
-              <ChevronDown className="h-3.5 w-3.5 opacity-80" />
+              <ChevronDown className="h-3 w-3 opacity-80" />
               {totalSelectedCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--brand-accent)] px-1 text-[10px] font-bold text-white shadow">
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--brand-accent)] px-1 text-[9px] font-bold text-white shadow">
                   {totalSelectedCount}
                 </span>
               )}
@@ -217,16 +278,16 @@ export default function AnimatedMenu({
           </div>
         </div>
 
-        {/* Sticky Horizontal Category Tabs */}
-        <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-4 pb-2.5 pt-0.5">
-          {tabs.map((tab) => {
-            const isActive = tab.id === activeTab;
+        {/* Tier 1: Primary Menu Groups (All Visible at a Glance!) */}
+        <div className="no-scrollbar flex gap-1.5 overflow-x-auto px-3 pb-2 pt-0.5">
+          {PRIMARY_GROUPS.map((grp) => {
+            const isActive = grp.id === activeGroup;
             return (
               <button
-                key={tab.id}
+                key={grp.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                onClick={() => handleSelectGroup(grp.id)}
+                className={`relative flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors ${
                   isActive
                     ? "text-[var(--text-inverse)]"
                     : "border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)]"
@@ -234,22 +295,62 @@ export default function AnimatedMenu({
               >
                 {isActive && (
                   <motion.span
-                    layoutId="activeMenuTabPill"
-                    transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                    layoutId="activePrimaryGroupPill"
+                    transition={{ type: "spring", stiffness: 400, damping: 32 }}
                     className="absolute inset-0 rounded-full bg-[var(--brand-primary)]"
                   />
                 )}
-                {tab.id === TAB_RECOMMENDED && (
+                {grp.id === "recommended" && (
                   <Sparkles className="relative z-10 h-3 w-3" />
                 )}
-                {tab.id === TAB_WISHES && (
+                {grp.id === "wishes" && (
                   <MessageSquarePlus className="relative z-10 h-3 w-3" />
                 )}
-                <span className="relative z-10">{tab.name}</span>
+                <span className="relative z-10">{grp.label}</span>
               </button>
             );
           })}
         </div>
+
+        {/* Tier 2: Subcategory Pills (When a Multi-Category Group is Active) */}
+        {groupCategories.length > 1 && (
+          <div className="no-scrollbar flex gap-1.5 overflow-x-auto border-t border-[var(--border-subtle)] px-3 py-2">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic("light");
+                setActiveSubCat("all");
+              }}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
+                activeSubCat === "all"
+                  ? "bg-[var(--brand-soft)] text-[var(--brand-accent)] ring-1 ring-[var(--brand-accent)]/40"
+                  : "text-[var(--text-secondary)]"
+              }`}
+            >
+              Tümü
+            </button>
+            {groupCategories.map((cat) => {
+              const isSubActive = activeSubCat === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic("light");
+                    setActiveSubCat(cat.id);
+                  }}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
+                    isSubActive
+                      ? "bg-[var(--brand-soft)] text-[var(--brand-accent)] ring-1 ring-[var(--brand-accent)]/40"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {cat.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Live Order Status Banner */}
@@ -260,33 +361,31 @@ export default function AnimatedMenu({
       )}
 
       {/* Main Content Area */}
-      {activeTab === TAB_WISHES ? (
+      {activeGroup === "wishes" ? (
         <div className="px-4 pt-4">
           <CustomerRequestTab venueId={venue.id} tableNumber={tableNumber} />
         </div>
       ) : (
         <>
-          {/* Section Header + Compact View Mode Toggle (Yatay Satır / 2'li Izgara) */}
-          <div className="px-4 pb-2 pt-4">
+          {/* Section Header + Compact View Mode Toggle */}
+          <div className="px-4 pb-2 pt-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="font-serif-display truncate text-xl font-semibold tracking-tight text-[var(--text-primary)]">
-                  {activeTab === TAB_RECOMMENDED
-                    ? "Önerilenler"
-                    : activeCategoryMeta?.name}
+                  {activeSectionTitle}
                 </h2>
                 <p className="truncate text-[11px] text-[var(--text-secondary)]">
-                  {activeTab === TAB_RECOMMENDED
-                    ? "İmza lezzetler · 3D görselli menü"
-                    : activeCategoryMeta?.subtitle}
+                  {activeSectionSubtitle}
                 </p>
               </div>
 
-              {/* Layout Toggle */}
               <div className="flex shrink-0 items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-0.5 shadow-sm">
                 <button
                   type="button"
-                  onClick={() => setViewMode("list")}
+                  onClick={() => {
+                    triggerHaptic("light");
+                    setViewMode("list");
+                  }}
                   aria-label="Kompakt Yatay Liste"
                   className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-semibold transition-colors ${
                     viewMode === "list"
@@ -299,7 +398,10 @@ export default function AnimatedMenu({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setViewMode("grid")}
+                  onClick={() => {
+                    triggerHaptic("light");
+                    setViewMode("grid");
+                  }}
                   aria-label="2'li Kompakt Izgara"
                   className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-semibold transition-colors ${
                     viewMode === "grid"
@@ -316,7 +418,7 @@ export default function AnimatedMenu({
 
           {/* COMPACT HORIZONTAL ROW LAYOUT (5-6 products visible on 1 screen) */}
           {viewMode === "list" ? (
-            <div className="space-y-2.5 px-4 pt-2">
+            <div className="space-y-2 px-4 pt-1.5">
               {filteredProducts.map((product) => {
                 const isOptionOpen = quickOptionProductId === product.id;
 
@@ -325,11 +427,11 @@ export default function AnimatedMenu({
                     key={product.id}
                     layout
                     onClick={() => openProductDetail(product)}
-                    className="cursor-pointer overflow-hidden rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2.5 shadow-sm transition-colors hover:border-[var(--brand-accent)]"
+                    className="tactile-press cursor-pointer overflow-hidden rounded-[20px] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2.5 shadow-sm hover:border-[var(--brand-accent)]"
                   >
                     <div className="flex items-center gap-3">
-                      {/* Compact Square 3D Visual */}
-                      <div className="relative h-[74px] w-[74px] shrink-0 overflow-hidden rounded-2xl bg-[var(--bg-elevated)]">
+                      {/* Still Square Product Image */}
+                      <div className="relative h-[72px] w-[72px] shrink-0 overflow-hidden rounded-2xl bg-[var(--bg-elevated)]">
                         <img
                           src={product.media_url}
                           alt={product.name}
@@ -372,7 +474,7 @@ export default function AnimatedMenu({
                         <button
                           type="button"
                           onClick={(e) => handleQuickAddClick(e, product)}
-                          className="inline-flex items-center gap-0.5 rounded-full bg-[var(--brand-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-inverse)] shadow-sm active:scale-95"
+                          className="inline-flex items-center gap-0.5 rounded-full bg-[var(--brand-primary)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-inverse)] shadow-sm"
                         >
                           <Plus className="h-3 w-3" />
                           <span>Ekle</span>
@@ -399,7 +501,7 @@ export default function AnimatedMenu({
                                 key={choice}
                                 type="button"
                                 onClick={() => handleAddToCart(product, choice)}
-                                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-1 text-[10px] font-medium text-[var(--text-primary)] hover:border-[var(--brand-accent)] active:scale-95"
+                                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-1 text-[10px] font-medium text-[var(--text-primary)] hover:border-[var(--brand-accent)]"
                               >
                                 {choice}
                               </button>
@@ -414,7 +516,7 @@ export default function AnimatedMenu({
             </div>
           ) : (
             /* 2-COLUMN COMPACT GRID LAYOUT */
-            <div className="grid grid-cols-2 gap-3 px-4 pt-2">
+            <div className="grid grid-cols-2 gap-3 px-4 pt-1.5">
               {filteredProducts.map((product) => {
                 const isOptionOpen = quickOptionProductId === product.id;
 
@@ -423,7 +525,7 @@ export default function AnimatedMenu({
                     key={product.id}
                     layout
                     onClick={() => openProductDetail(product)}
-                    className={`flex cursor-pointer flex-col overflow-hidden rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-sm transition-colors hover:border-[var(--brand-accent)] ${
+                    className={`tactile-press flex cursor-pointer flex-col overflow-hidden rounded-[22px] border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-sm hover:border-[var(--brand-accent)] ${
                       isOptionOpen ? "col-span-2" : ""
                     }`}
                   >
@@ -458,7 +560,6 @@ export default function AnimatedMenu({
                         </p>
                       </div>
 
-                      {/* Inline Options for Grid */}
                       <AnimatePresence>
                         {isOptionOpen && product.options && (
                           <motion.div
@@ -479,7 +580,7 @@ export default function AnimatedMenu({
                                   onClick={() =>
                                     handleAddToCart(product, choice)
                                   }
-                                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2 py-1 text-[10px] font-medium text-[var(--text-primary)] active:scale-95"
+                                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2 py-1 text-[10px] font-medium text-[var(--text-primary)]"
                                 >
                                   {choice}
                                 </button>
@@ -493,7 +594,7 @@ export default function AnimatedMenu({
                         <button
                           type="button"
                           onClick={(e) => handleQuickAddClick(e, product)}
-                          className="inline-flex items-center gap-0.5 rounded-full bg-[var(--brand-primary)] px-2.5 py-1 text-[10px] font-semibold text-[var(--text-inverse)] shadow-sm active:scale-95"
+                          className="inline-flex items-center gap-0.5 rounded-full bg-[var(--brand-primary)] px-2.5 py-1 text-[10px] font-semibold text-[var(--text-inverse)] shadow-sm"
                         >
                           <Plus className="h-3 w-3" />
                           <span>Ekle</span>
@@ -519,8 +620,11 @@ export default function AnimatedMenu({
           >
             <button
               type="button"
-              onClick={() => setCartSheetOpen(true)}
-              className="flex w-full items-center justify-between rounded-[22px] border border-[var(--border-strong)] bg-[var(--brand-primary)] px-4 py-3 text-left text-[var(--text-inverse)] shadow-[var(--shadow-float)] transition-transform active:scale-[0.985]"
+              onClick={() => {
+                triggerHaptic("medium");
+                setCartSheetOpen(true);
+              }}
+              className="flex w-full items-center justify-between rounded-[22px] border border-[var(--border-strong)] bg-[var(--brand-primary)] px-4 py-3 text-left text-[var(--text-inverse)] shadow-[var(--shadow-float)]"
             >
               <div className="flex items-center gap-3">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15">
@@ -544,7 +648,7 @@ export default function AnimatedMenu({
         )}
       </AnimatePresence>
 
-      {/* Product Detail Bottom Sheet (No Calories, 3D Ready) */}
+      {/* Product Detail Bottom Sheet (Real 360° 3D + Still Photo, No Calories) */}
       <AnimatePresence>
         {selectedProduct && (
           <>
@@ -563,20 +667,21 @@ export default function AnimatedMenu({
               transition={{ type: "spring", damping: 28, stiffness: 300 }}
               className="fixed bottom-0 left-1/2 z-50 max-h-[90vh] w-full max-w-md -translate-x-1/2 overflow-y-auto rounded-t-[32px] border-t border-[var(--border-strong)] bg-[var(--bg-card)] pb-7 shadow-2xl"
             >
-              {/* Real Interactive 360° 3D WebGL Viewer or Photo Toggle */}
+              {/* Real Interactive 360° 3D WebGL Viewer or Still Photo */}
               <div className="relative h-60 w-full overflow-hidden bg-[var(--bg-elevated)]">
                 {detailViewMode === "3d" ? (
-                  <Product3DViewer product={selectedProduct} />
+                  <Product3DViewer
+                    product={selectedProduct}
+                    initialIced={detailOptionIsIced}
+                  />
                 ) : (
                   <>
                     <img
                       src={selectedProduct.media_url}
                       alt={selectedProduct.name}
-                      className={`${getMotionClass(
-                        selectedProduct.motion_style
-                      )} h-full w-full object-cover`}
+                      className="h-full w-full object-cover"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-black/25" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-black/20" />
                   </>
                 )}
 
@@ -584,7 +689,10 @@ export default function AnimatedMenu({
                 <div className="absolute left-4 top-4 z-10 flex items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)]/90 p-0.5 shadow-md backdrop-blur-md">
                   <button
                     type="button"
-                    onClick={() => setDetailViewMode("3d")}
+                    onClick={() => {
+                      triggerHaptic("light");
+                      setDetailViewMode("3d");
+                    }}
                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
                       detailViewMode === "3d"
                         ? "bg-[var(--brand-primary)] text-[var(--text-inverse)]"
@@ -596,7 +704,10 @@ export default function AnimatedMenu({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDetailViewMode("photo")}
+                    onClick={() => {
+                      triggerHaptic("light");
+                      setDetailViewMode("photo");
+                    }}
                     className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
                       detailViewMode === "photo"
                         ? "bg-[var(--brand-primary)] text-[var(--text-inverse)]"
@@ -609,8 +720,11 @@ export default function AnimatedMenu({
 
                 <button
                   type="button"
-                  onClick={() => setSelectedProduct(null)}
-                  className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md active:scale-95"
+                  onClick={() => {
+                    triggerHaptic("light");
+                    setSelectedProduct(null);
+                  }}
+                  className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-md"
                   aria-label="Kapat"
                 >
                   <X className="h-4 w-4" />
@@ -659,7 +773,10 @@ export default function AnimatedMenu({
                           <button
                             key={choice}
                             type="button"
-                            onClick={() => setDetailOption(choice)}
+                            onClick={() => {
+                              triggerHaptic("light");
+                              setDetailOption(choice);
+                            }}
                             className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-all ${
                               active
                                 ? "bg-[var(--brand-primary)] text-[var(--text-inverse)]"
@@ -718,7 +835,7 @@ export default function AnimatedMenu({
                   onClick={() =>
                     handleAddToCart(selectedProduct, detailOption)
                   }
-                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--brand-primary)] py-3.5 text-sm font-semibold text-[var(--text-inverse)] shadow-lg active:scale-[0.98]"
+                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--brand-primary)] py-3.5 text-sm font-semibold text-[var(--text-inverse)] shadow-lg"
                 >
                   <Plus className="h-4 w-4" />
                   Sepete Ekle · {selectedProduct.price} ₺
@@ -758,14 +875,14 @@ export default function AnimatedMenu({
                         <button
                           type="button"
                           onClick={() => openProductDetail(smartPairing.product)}
-                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] font-medium text-[var(--text-primary)] active:scale-95"
+                          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-2 text-[11px] font-medium text-[var(--text-primary)]"
                         >
                           İncele
                         </button>
                         <button
                           type="button"
                           onClick={() => handleAddToCart(smartPairing.product)}
-                          className="flex items-center gap-1 rounded-xl bg-[var(--brand-primary)] px-2.5 py-2 text-[11px] font-semibold text-[var(--text-inverse)] active:scale-95"
+                          className="flex items-center gap-1 rounded-xl bg-[var(--brand-primary)] px-2.5 py-2 text-[11px] font-semibold text-[var(--text-inverse)]"
                         >
                           <Plus className="h-3 w-3" />
                           Ekle
